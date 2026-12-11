@@ -97,7 +97,11 @@ def generate_sample_data(days=14):
         first_response = created + timedelta(hours=ttfh_hours)
         resolved = created + timedelta(hours=ttr_hours)
         
+        failure_stage = random.choices(['', 'T04 Поиск статьи', 'T06 Эскалация'], weights=[96, 3, 1])[0]
+        recovered = bool(failure_stage) and random.random() < 0.8
         data.append({
+            'failure_stage': failure_stage,
+            'recovered': recovered,
             'ticket_id': f'TKT-{10000+i}',
             'created_at': created,
             'first_response_at': first_response,
@@ -454,6 +458,17 @@ with tab5:
         fig.update_layout(height=250)
         st.plotly_chart(fig, use_container_width=True)
     
+    st.subheader("Сбои агента")
+    st.caption("Учебный журнал. Единица учёта — заявка с ошибкой на первой попытке.")
+    failed = df_filtered[df_filtered['failure_stage'] != '']
+    pending = failed[~failed['recovered']]
+    left, middle, right = st.columns(3)
+    left.metric("Сбой на первой попытке", len(failed))
+    middle.metric("Доля заявок со сбоем", f"{100 * len(failed) / len(df_filtered):.1f}%")
+    right.metric("Требуют разбора", len(pending))
+    st.dataframe(pending[['ticket_id', 'created_at', 'failure_stage', 'queue']], hide_index=True)
+    st.caption("После неудачного повтора оператор проверяет карточку и передаёт её в ручную очередь.")
+
     # Automation coverage trend
     st.subheader("Automation Coverage Trend")
     daily_auto = df_filtered.groupby('date').agg(
