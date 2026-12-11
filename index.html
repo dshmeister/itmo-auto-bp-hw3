@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ИТ-поддержка учебного портала · ДЗ 3</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@0.85.1/build/stlite.css"></head>
+<body><div id="root"><p>Загружается интерактивный дашборд… <a href="./overview.html">Открыть быстрый обзор</a></p></div>
+<script type="module">
+import {mount} from "https://cdn.jsdelivr.net/npm/@stlite/browser@0.85.1/build/stlite.js";
+mount({requirements:["plotly==6.5.0","pandas","numpy"],entrypoint:"dashboard.py",files:{"dashboard.py":{url:"./dashboard.py"}}},document.getElementById("root"));
+</script></body></html>
