@@ -82,7 +82,7 @@ def generate_sample_data(days=14):
         fcr = auto_resolved or (draft_generated and draft_accepted and random.random() < 0.7)
         
         # Escalation
-        escalated = (cat != 'standard') or (cat == 'standard' and random.random() < 0.15)
+        escalated = (cat != 'standard') or (not auto_resolved and random.random() < 0.15)
         
         # Resolution status
         if auto_resolved:
@@ -113,12 +113,15 @@ def generate_sample_data(days=14):
             'auto_resolved': auto_resolved,
             'draft_generated': draft_generated,
             'draft_accepted': draft_accepted,
-            'fcr': fcr,
+            'fcr': (fcr and not escalated) if status == 'resolved' else np.nan,
             'escalated': escalated,
+            'predicted_category': cat if auto_classified else random.choice([c for c in categories if c != cat]),
+            'kb_hit': random.random() < 0.87 if draft_generated else np.nan,
             'assignee': f'agent_{random.randint(1, 8)}'
         })
     
     df = pd.DataFrame(data)
+    df['fcr'] = df['fcr'].astype(float)
     df['date'] = df['created_at'].dt.date
     df['hour'] = df['created_at'].dt.hour
     df['weekday'] = df['created_at'].dt.day_name()
@@ -209,7 +212,7 @@ tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
 # TAB 1: OVERVIEW
 # ----------------------------------------------------------
 with tab1:
-    st.subheader("Тренды KPI за 14 дней")
+    st.subheader("Тренды KPI за выбранный период")
     
     daily = df_filtered.groupby('date').agg(
         volume=('ticket_id', 'count'),
@@ -235,7 +238,7 @@ with tab1:
     
     # SLA target lines
     fig.add_hline(y=4, line_dash="dash", line_color="red", row=1, col=2, annotation_text="SLA=4ч")
-    fig.add_hline(y=1, line_dash="dash", line_color="orange", row=2, col=1, annotation_text="Target=1ч")
+    fig.add_hline(y=0.5, line_dash="dash", line_color="orange", row=2, col=1, annotation_text="Цель=30 мин")
     fig.add_hline(y=75, line_dash="dash", line_color="green", row=2, col=2, annotation_text="Target=75%")
     fig.add_hline(y=95, line_dash="dash", line_color="green", row=3, col=1, annotation_text="Target=95%")
     fig.add_hline(y=40, line_dash="dash", line_color="blue", row=3, col=2, annotation_text="Target=40%")
@@ -263,12 +266,14 @@ with tab1:
 with tab2:
     st.subheader("Входящий / Исходящий поток")
     
-    daily_flow = df_filtered.groupby('date').agg(
-        incoming=('ticket_id', 'count'),
-        resolved=('resolved_at', lambda x: x.notna().sum()),
-    ).reset_index()
-    daily_flow['backlog'] = daily_flow['incoming'].cumsum() - daily_flow['resolved'].cumsum()
-    
+    # Показываем движение когорты заявок, попавших в фильтр по дате создания.
+    incoming = df_filtered.groupby('date').size()
+    departures = df_filtered.groupby(df_filtered['resolved_at'].dt.date).size()
+    daily_flow = pd.concat([incoming.rename('incoming'), departures.rename('resolved')], axis=1).fillna(0).sort_index()
+    daily_flow['backlog'] = (daily_flow['incoming'] - daily_flow['resolved']).cumsum()
+    daily_flow = daily_flow.rename_axis('date').reset_index()
+    st.caption("Когорта по дате регистрации. Выбытие учитывается в день завершения обработки при любом исходе.")
+
     fig = go.Figure()
     fig.add_trace(go.Bar(x=daily_flow['date'], y=daily_flow['incoming'], name='Incoming', marker_color='#3498db'))
     fig.add_trace(go.Bar(x=daily_flow['date'], y=daily_flow['resolved'], name='Resolved', marker_color='#2ecc71'))
@@ -323,7 +328,7 @@ with tab3:
         
         # TTFR distribution
         fig = px.histogram(df_filtered, x='ttfr_hours', nbins=30, title='Распределение TTFR (ч)', marginal='box')
-        fig.add_vline(x=1, line_dash="dash", line_color="orange", annotation_text="Target=1ч")
+        fig.add_vline(x=0.5, line_dash="dash", line_color="orange", annotation_text="Цель=30 мин")
         st.plotly_chart(fig, use_container_width=True)
     
     with col2:
@@ -396,29 +401,29 @@ with tab5:
     col1, col2, col3, col4 = st.columns(4)
     
     with col1:
-        class_acc = 0.92  # from sample data
+        class_acc = df_filtered['auto_classified'].mean()
         fig = go.Figure(go.Indicator(
             mode="gauge+number+delta",
             value=class_acc*100,
             domain={'x': [0, 1], 'y': [0, 1]},
             title={'text': "Classification Accuracy"},
-            delta={'reference': 90},
+            delta={'reference': 92},
             gauge={'axis': {'range': [0, 100]}, 'bar': {'color': "darkblue"},
                    'steps': [{'range': [0, 85], 'color': "lightgray"}, {'range': [85, 95], 'color': "yellow"}],
-                   'threshold': {'line': {'color': "red", 'width': 4}, 'thickness': 0.75, 'value': 90}}
+                   'threshold': {'line': {'color': "red", 'width': 4}, 'thickness': 0.75, 'value': 92}}
         ))
         fig.update_layout(height=250)
         st.plotly_chart(fig, use_container_width=True)
     
     with col2:
-        critical_recall = 1.0
+        critical_recall = df_filtered.loc[df_filtered['category'] == 'critical', 'auto_classified'].mean()
         fig = go.Figure(go.Indicator(
             mode="gauge+number+delta",
             value=critical_recall*100,
             title={'text': "Critical Detection Recall"},
-            delta={'reference': 100},
+            delta={'reference': 95},
             gauge={'axis': {'range': [0, 100]}, 'bar': {'color': "red"},
-                   'threshold': {'line': {'color': "red", 'width': 4}, 'thickness': 0.75, 'value': 100}}
+                   'threshold': {'line': {'color': "red", 'width': 4}, 'thickness': 0.75, 'value': 95}}
         ))
         fig.update_layout(height=250)
         st.plotly_chart(fig, use_container_width=True)
@@ -429,15 +434,15 @@ with tab5:
             mode="gauge+number+delta",
             value=draft_accept*100,
             title={'text': "Draft Acceptance Rate"},
-            delta={'reference': 80},
+            delta={'reference': 70},
             gauge={'axis': {'range': [0, 100]}, 'bar': {'color': "green"},
-                   'threshold': {'line': {'color': "red", 'width': 4}, 'thickness': 0.75, 'value': 80}}
+                   'threshold': {'line': {'color': "red", 'width': 4}, 'thickness': 0.75, 'value': 70}}
         ))
         fig.update_layout(height=250)
         st.plotly_chart(fig, use_container_width=True)
     
     with col4:
-        kb_recall = 0.87
+        kb_recall = df_filtered['kb_hit'].mean()
         fig = go.Figure(go.Indicator(
             mode="gauge+number+delta",
             value=kb_recall*100,
@@ -464,13 +469,8 @@ with tab5:
     
     # Classification confusion matrix (simulated)
     st.subheader("Classification Quality (Simulated)")
-    conf_data = pd.DataFrame({
-        'Predicted': ['standard', 'critical', 'rights_change'],
-        'standard': [0.89, 0.03, 0.08],
-        'critical': [0.05, 0.92, 0.03],
-        'rights_change': [0.06, 0.05, 0.89]
-    })
-    fig = px.imshow(conf_data.set_index('Predicted'), 
+    conf_data = pd.crosstab(df_filtered['category'], df_filtered['predicted_category'], normalize='index')
+    fig = px.imshow(conf_data,
                     text_auto='.2f', aspect='auto', 
                     title='Confusion Matrix (Normalized)',
                     color_continuous_scale='Blues')
