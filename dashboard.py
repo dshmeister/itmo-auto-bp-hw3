@@ -101,6 +101,9 @@ def generate_sample_data(days=14):
         recovered = bool(failure_stage) and random.random() < 0.8
         data.append({
             'failure_stage': failure_stage,
+            'failure_at': first_response if failure_stage else pd.NaT,
+            'failure_reason': {'': '', 'T04 Поиск статьи': 'Тайм-аут поиска в базе знаний',
+                               'T06 Эскалация': 'Очередь назначения недоступна'}[failure_stage],
             'recovered': recovered,
             'ticket_id': f'TKT-{10000+i}',
             'created_at': created,
@@ -184,6 +187,7 @@ st.caption(f"Обновлено: {datetime.now().strftime('%Y-%m-%d %H:%M')} | �
 # ============================================================
 col1, col2, col3, col4, col5, col6 = st.columns(6)
 
+st.sidebar.download_button("Скачать выбранные заявки (CSV)", df_filtered.to_csv(index=False).encode("utf-8-sig"), "tickets.csv", "text/csv")
 mttr = df_filtered['ttr_hours'].mean()
 ttfr = df_filtered['ttfr_hours'].mean()
 fcr_rate = df_filtered['fcr'].mean() * 100
@@ -466,7 +470,18 @@ with tab5:
     left.metric("Сбой на первой попытке", len(failed))
     middle.metric("Доля заявок со сбоем", f"{100 * len(failed) / len(df_filtered):.1f}%")
     right.metric("Требуют разбора", len(pending))
-    st.dataframe(pending[['ticket_id', 'created_at', 'failure_stage', 'queue']], hide_index=True)
+    if not failed.empty:
+        st.write("Повторяющиеся ошибки за выбранный период")
+        counts = failed.groupby(['failure_stage', 'failure_reason']).size().rename('Число заявок').reset_index()
+        st.dataframe(counts, hide_index=True)
+    st.write("Заявки для ручного разбора")
+    st.dataframe(pending[['ticket_id', 'failure_at', 'failure_stage', 'failure_reason', 'queue']], hide_index=True)
+    if not pending.empty:
+        case = pending.sort_values('failure_at').iloc[-1]
+        st.info(f"Пример из журнала: {case.ticket_id}, {case.failure_at:%d.%m %H:%M}. "
+                f"Этап: {case.failure_stage}. Причина: {case.failure_reason}. "
+                f"Повтор не восстановил обработку. Ответственная очередь: {case.queue}. "
+                "Оператор проверяет доступность сервиса и историю карточки перед повторной отправкой.")
     st.caption("После неудачного повтора оператор проверяет карточку и передаёт её в ручную очередь.")
 
     # Automation coverage trend
